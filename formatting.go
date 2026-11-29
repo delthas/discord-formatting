@@ -37,11 +37,17 @@ var patternChannelMention = regexp.MustCompile("^<#(\\d+)>")
 var patternRoleMention = regexp.MustCompile("^<@&(\\d+)>")
 var patternUserMention = regexp.MustCompile("^<@!?(\\d+)>")
 var patternSpecialMention = regexp.MustCompile("^@(everyone|here)")
+var patternGameProfileMention = regexp.MustCompile("^<@\\$(\\d+)>")
+
+// patternSlashCommandMention matches </NAME:ID>, </NAME SUBCOMMAND:ID> and </NAME GROUP SUBCOMMAND:ID>.
+// Name parts follow the Discord application command naming rules.
+var patternSlashCommandMention = regexp.MustCompile("^</([-_'\\p{L}\\p{N}\\p{Devanagari}\\p{Thai}]{1,32}(?: [-_'\\p{L}\\p{N}\\p{Devanagari}\\p{Thai}]{1,32}){0,2}):(\\d+)>")
+var patternGuildNavigation = regexp.MustCompile("^<id:([a-z][a-z-]*)(?::(\\d+))?>")
 
 var patternCustomEmoji = regexp.MustCompile("^<(a)?:([a-zA-Z_0-9]+):(\\d+)>")
 var patternNamedEmoji = regexp.MustCompile("^:([^\\s:]+?(?:::skin-tone-\\d)?):")
 var patternUnescapeEmoticon = regexp.MustCompile("^(¯\\\\_\\(ツ\\)_/¯)")
-var patternTimestamp = regexp.MustCompile("^<t:(-?\\d{1,17})(?::(t|T|d|D|f|F|R))?>")
+var patternTimestamp = regexp.MustCompile("^<t:(-?\\d{1,17})(?::([a-zA-Z]))?>")
 var patternURL = regexp.MustCompile("^(https?://[^\\s<]+[^<.,:;\"')\\]\\s])")
 var patternMaskedLink = regexp.MustCompile("^(\\[(?:\\[[^]]*]|[^]])*](?:[^\\[]*])?)\\(\\s*<?((?:[^\\s\\\\]|\\\\.)*?)>?(?:\\s+['\"]([\\s\\S]*?)['\"])?\\s*\\)")
 var patternURLNoEmbed = regexp.MustCompile("^<(https?://[^\\s<]+[^<.,:;\"')\\]\\s])>")
@@ -196,6 +202,37 @@ It is usually represented in Discord with @mention.
 type SpecialMentionNode struct {
 	node
 	Mention string
+}
+
+/*
+GameProfileMentionNode is a leaf Node that represents a mention of a game profile.
+It is usually represented in Discord with <@$id>.
+*/
+type GameProfileMentionNode struct {
+	node
+	ID string
+}
+
+/*
+SlashCommandMentionNode is a leaf Node that represents a clickable mention of an application command.
+It is usually represented in Discord with </name:id>, </name subcommand:id> or </name group subcommand:id>.
+*/
+type SlashCommandMentionNode struct {
+	node
+	// Name is the full command name, including the subcommand group and subcommand separated by spaces.
+	Name string
+	ID   string
+}
+
+/*
+GuildNavigationNode is a leaf Node that represents a link to a resource of the current server.
+It is usually represented in Discord with <id:type> or <id:type:id>, such as <id:customize> or <id:linked-roles:id>.
+*/
+type GuildNavigationNode struct {
+	node
+	Type string
+	// ID is the optional ID of the target resource, such as a linked role ID.
+	ID string
 }
 
 /*
@@ -523,6 +560,27 @@ func NewParser(options *ParserOptions) *Parser {
 				}
 			},
 		})
+		rules = append(rules, rule{
+			pattern: patternGameProfileMention,
+			parser: func(match match) parseSpec {
+				return parseSpec{
+					node: &GameProfileMentionNode{
+						ID: match.group(1),
+					},
+				}
+			},
+		})
+		rules = append(rules, rule{
+			pattern: patternSlashCommandMention,
+			parser: func(match match) parseSpec {
+				return parseSpec{
+					node: &SlashCommandMentionNode{
+						Name: match.group(1),
+						ID:   match.group(2),
+					},
+				}
+			},
+		})
 	}
 	// TODO: dynamic unicodeEmoji pattern
 	rules = append(rules, rule{
@@ -532,6 +590,17 @@ func NewParser(options *ParserOptions) *Parser {
 				node: &TimestampNode{
 					Stamp:  match.group(1),
 					Format: match.group(2),
+				},
+			}
+		},
+	})
+	rules = append(rules, rule{
+		pattern: patternGuildNavigation,
+		parser: func(match match) parseSpec {
+			return parseSpec{
+				node: &GuildNavigationNode{
+					Type: match.group(1),
+					ID:   match.group(2),
 				},
 			}
 		},
@@ -798,6 +867,12 @@ func Debug(n Node) string {
 				sb.WriteString(fmt.Sprintf("usermention %q", n.ID))
 			case *SpecialMentionNode:
 				sb.WriteString(fmt.Sprintf("specialmention %q", n.Mention))
+			case *GameProfileMentionNode:
+				sb.WriteString(fmt.Sprintf("gameprofilemention %q", n.ID))
+			case *SlashCommandMentionNode:
+				sb.WriteString(fmt.Sprintf("slashcommandmention %q %q", n.Name, n.ID))
+			case *GuildNavigationNode:
+				sb.WriteString(fmt.Sprintf("guildnavigation %q %q", n.Type, n.ID))
 			case *TimestampNode:
 				sb.WriteString(fmt.Sprintf("timestamp %q %q", n.Stamp, n.Format))
 			case *HeaderNode:
